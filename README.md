@@ -14,7 +14,7 @@
 
 ## 使用
 
-使用 Node.js 22 和锁定依赖构建。npm run desk -- --help 可查看入口。preview、issue 按收件截止时间计算结论。verify 用原始输入复算。evidence 面向工作人员复核原字节，public 只列出准许发布的片段。changes 比较两个期次。reconcile 和 verify-reconciliation 对签发范围及实际交付接收记录进行复核。
+使用 Node.js 22 和锁定依赖构建。npm run desk -- --help 可查看入口。preview、issue 按收件截止时间计算结论。verify 用原始输入复算。evidence 面向工作人员复核原字节，public 只列出准许发布的片段。changes 比较两个期次。editorial、issue-editorial 与 verify-editorial 复核两轮补答辩与撤回。reconcile 和 verify-reconciliation 对签发范围及实际交付接收记录进行复核。
 
 npm test 执行全部测试。npm run acceptance 验收早晚两期、逐字节解析、独立观察、原件核对和历史档复算。
 
@@ -25,3 +25,13 @@ schedule 读取 show-programme/1 计划。该计划指定 show、report、editio
 venue 对照已签发安排核对 show-venue/1 格式的真实放映复核。填写 programme 摘要、show、具备房间资格的 seats 和 observations。观察行记载 id、seat、request、room、from、to、recorded、audience 和 result。结果为 played、interrupted 或 cancelled。有争议的记录与未经授权的来源分别显示。verify-venue 用原始材料复核已经签发的核对单。
 
 triage 汇总已签发的异常。followup 对比不同期次。audit-intake 复查某个来件原始半开字节区间里与异常相交的确切记录，可能损坏的原文以 Base64 回传。recover 可对原始问题提供另行签认的补证、豁免和重新打开。show-repairs/1 修复日志需绑定原报告摘要和实际问题内容，记录 desks 和 tickets。问题不因其他报告中存在相似条目而被关闭。
+
+## 两轮补答辩与撤回
+
+editorial 读取两份已签发的 show-handoff/1 主持结论（首轮 first、次轮 second），按两轮各自的证据复算更正，输出 show-editorial/1。两轮必须同属一个 show，且次轮收件截止不早于首轮。
+
+- 答辩按 session、sequence、topic 对齐：两轮文本一致为 unchanged，次轮文本不同为 replaced（补正），首轮没有而次轮出现为 added，并标记 unsubstantiated——未完成的更正不能替换首轮已确认回答；首轮有而次轮消失为 withdrawn（撤回，而非改写）。
+- 每段片段列出次轮状态 condition、发布前后标志与撤回标志 withdrawn，并附该轮独立观察 observations（id、seat、verdict）。首轮曾 public、次轮不再 public 的片段标记 withdrawn，一期的发布范围不会挪用到另一期。
+- 结论仅来自两份封存报告自身的输入摘要与证据；次轮撤回不会改写首轮文件，首轮正式闭幕与旧公开清单仍可经 verify、evidence、public 复核。
+- issue-editorial 以 write-once 封存摘要信封，verify-editorial 用两份原始报告重新复算并比对。
+

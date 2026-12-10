@@ -8,6 +8,7 @@ import { issueVenue, venueReview, verifyVenue } from "./screen-log.js";
 import { issueRecovery, recovery, verifyRecovery } from "./recovery-cases.js";
 import { auditIntake } from "./intake-audit.js";
 import { changes } from "./reconciliation.js";
+import { editorialReview, issueEditorial, verifyEditorial } from "./editorial.js";
 import { key, time } from "./activity.js";
 
 const core = ["manifest", "directory", "observations", "width"];
@@ -18,6 +19,8 @@ const commands: Record<string, string[]> = {
   recover: ["report", "tickets", "cutoff", "output"],
   "verify-recovery": ["report", "tickets", "audit"],
   changes: ["before", "after"], triage: ["report", "room"], followup: ["before", "after"],
+  editorial: ["first", "second"], "issue-editorial": ["first", "second", "output"],
+  "verify-editorial": ["first", "second", "audit"],
   schedule: ["report", "plan", "cutoff", "output"], "verify-schedule": ["report", "plan", "schedule"],
   "compare-schedules": ["before", "after"],
   reconcile: ["report", "receipts", "cutoff", "output"],
@@ -88,6 +91,11 @@ async function main([name, ...args]: string[]) {
   }
   if (name === "verify-reconciliation") return verifyReconciliation(get("report"), get("receipts"), get("audit"));
   if (name === "changes") return changes(get("before"), get("after"));
+  if (name === "editorial") return editorialReview(get("first"), get("second"));
+  if (name === "issue-editorial") return issueEditorial(get("first"), get("second"), get("output"));
+  if (name === "verify-editorial") {
+    return verifyEditorial(get("first"), get("second"), get("audit"));
+  }
   if (name === "evidence") return evidence(get("report"), get("manifest"), key(get("session"), "session"));
   if (name === "public") return publicList(get("report"));
   const inputs = { manifest: get("manifest"), directory: get("directory"), observations: get("observations"),
