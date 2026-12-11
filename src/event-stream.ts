@@ -4,6 +4,12 @@ const decode = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const kinds = ["open", "step", "answer", "clip", "close"] as const;
 type Kind = (typeof kinds)[number];
 
+function fieldName(value: string) {
+  if (value.startsWith(":")) return "";
+  const at = value.indexOf(":");
+  return at >= 0 ? value.slice(0, at) : value;
+}
+
 export type Frame = { source: string; begin: number; end: number } & (
   | { ok: true; type: Kind; id: string; data: unknown }
   | { ok: false; reason: string }
@@ -16,6 +22,7 @@ export class EventStream {
   private dataBytes = 0;
   private offset = 0;
   private begin = 0;
+  private lineBegin = 0;
   private overlong = false;
   private type?: Kind;
   private id?: string;
@@ -85,6 +92,7 @@ export class EventStream {
       this.fail("event line too large");
       this.overlong = false;
       this.size = 0;
+      this.lineBegin = this.offset;
       return;
     }
     const length = this.size && this.line[this.size - 1] === 13 ? this.size - 1 : this.size;
@@ -92,18 +100,36 @@ export class EventStream {
     this.size = 0;
     if (!length) {
       this.boundary();
+      this.lineBegin = this.offset;
       return;
     }
-    if (this.error) return;
     let value: string;
     try {
       value = decode.decode(part);
     } catch {
       this.fail("invalid UTF-8");
+      this.lineBegin = this.offset;
+      return;
+    }
+    // A record that was never terminated by a blank line yields to the next
+    // event field: the unfinished record is reported and the following
+    // programme is still read from its true byte offset.
+    if (!this.error && (this.type || this.id || this.data.length) && fieldName(value) === "event") {
+      this.emit({ source: this.source, ok: false, begin: this.begin, end: this.lineBegin,
+        reason: "event missing blank terminator" });
+      this.data.length = 0;
+      this.dataBytes = 0;
+      this.type = undefined;
+      this.id = undefined;
+      this.begin = this.lineBegin;
+    }
+    if (this.error) {
+      this.lineBegin = this.offset;
       return;
     }
     if (value.includes("\r")) this.fail("unexpected CR");
     else this.field(value, length);
+    this.lineBegin = this.offset;
   }
 
   push(bytes: Uint8Array) {
@@ -119,6 +145,10 @@ export class EventStream {
   finish() {
     if (this.closed) return;
     this.closed = true;
+    if (this.overlong) {
+      this.emit({ source: this.source, ok: false, begin: this.lineBegin, end: this.offset,
+        reason: "event line too large" });
+    }
     if (this.size || this.data.length || this.type || this.id || this.error || this.overlong) {
       this.emit({ source: this.source, ok: false, begin: this.begin, end: this.offset,
         reason: this.error ?? "event missing blank terminator" });

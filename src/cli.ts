@@ -6,6 +6,7 @@ import { compareSchedules, issueSchedule, verifySchedule } from "./programme-arc
 import { followup, triage } from "./triage.js";
 import { issueVenue, venueReview, verifyVenue } from "./screen-log.js";
 import { issueRecovery, recovery, verifyRecovery } from "./recovery-cases.js";
+import { correctionReview, issueCorrections, verifyCorrections } from "./corrections.js";
 import { auditIntake } from "./intake-audit.js";
 import { changes } from "./reconciliation.js";
 import { key, time } from "./activity.js";
@@ -17,6 +18,8 @@ const commands: Record<string, string[]> = {
   "verify-venue": ["schedule", "log", "audit"],
   recover: ["report", "tickets", "cutoff", "output"],
   "verify-recovery": ["report", "tickets", "audit"],
+  corrections: ["first", "second", "plan", "cutoff", "output"],
+  "verify-corrections": ["first", "second", "plan", "audit"],
   changes: ["before", "after"], triage: ["report", "room"], followup: ["before", "after"],
   schedule: ["report", "plan", "cutoff", "output"], "verify-schedule": ["report", "plan", "schedule"],
   "compare-schedules": ["before", "after"],
@@ -69,6 +72,18 @@ async function main([name, ...args]: string[]) {
     return parsed.values.output ? issueRecovery(report, tickets, cutoff, parsed.values.output) : recovery(report, tickets, cutoff);
   }
   if (name === "verify-recovery") return verifyRecovery(get("report"), get("tickets"), get("audit"));
+  if (name === "corrections") {
+    const cutoff = number(get("cutoff"), "correction cutoff");
+    const first = get("first");
+    const second = get("second");
+    const plan = get("plan");
+    return parsed.values.output
+      ? issueCorrections(first, second, plan, cutoff, parsed.values.output)
+      : correctionReview(first, second, plan, cutoff);
+  }
+  if (name === "verify-corrections") {
+    return verifyCorrections(get("first"), get("second"), get("plan"), get("audit"));
+  }
   if (name === "schedule") {
     const cutoff = number(get("cutoff"), "programme cutoff");
     const report = get("report");

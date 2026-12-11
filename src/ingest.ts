@@ -67,13 +67,14 @@ export interface Issue {
   reason: string;
 }
 
-export async function ingest(manifest: string, width: number) {
+export async function ingest(manifest: string, width: number, batch?: ReadonlySet<string>) {
   if (!Number.isSafeInteger(width) || width < 1 || width > 1024 * 1024) throw new Error("invalid read width");
   const events: Activity[] = [];
   const issues: Issue[] = [];
   const sources = [];
   let total = 0;
   for (const [id, path] of await inventory(manifest)) {
+    if (batch && !batch.has(id)) continue;
     const input = await bounded(path, bound, async (file, size) => {
       total += size;
       if (total > 48 * 1024 * 1024) throw new Error("aggregate source limit exceeded");

@@ -35,13 +35,15 @@ export async function scheduled(path: string) {
   hash(record.report, "report");
   hash(record.source, "source");
   const ids = definedList(record.decisions, "decisions").map(row => {
-    const item = object(row, ["id", "clip", "state", "picked", "attempts"], "schedule decision");
+    const item = object(row, ["id", "clip", "round", "state", "picked", "attempts"], "schedule decision");
+    if (item.round !== undefined) time(item.round, "decision round", 1);
     return key(item.id, "request");
   });
   if (new Set(ids).size !== ids.length) throw new Error("duplicate scheduled request");
   const requests = new Set(ids);
   for (const item of definedList(record.booked, "booked")) {
-    const row = object(item, ["request", "clip", "slot"], "booking");
+    const row = object(item, ["request", "clip", "round", "slot"], "booking");
+    if (row.round !== undefined) time(row.round, "booking round", 1);
     if (!requests.has(key(row.request, "request"))) throw new Error("unknown booked request");
   }
   return { checksum, programme: record as unknown as Programme };

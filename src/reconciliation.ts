@@ -20,10 +20,16 @@ function summary(row: Session) {
 }
 
 function clip(row: Finding) {
-  return { session: row.session, clip: row.id, status: row.status, window: row.window,
+  return { session: row.session, clip: row.id,
+    ...((row.round ?? 1) === 1 ? {} : { round: row.round }),
+    status: row.status, window: row.window,
     observations: row.evidence.map(x => ({ seat: x.seat, id: x.id, verdict: x.verdict })) };
 }
 
+function segment(row: { session: string; clip: string; round?: number }) {
+  return (row.round ?? 1) === 1
+    ? row.session + "/" + row.clip : row.session + "/" + row.round + "/" + row.clip;
+}
 export async function changes(first: string, second: string) {
   const [before, after] = await Promise.all([archived(first), archived(second)]);
   const left = before.report;
@@ -35,7 +41,7 @@ export async function changes(first: string, second: string) {
     span: { start: left.cutoff, end: right.cutoff },
     reports: { before: before.checksum, after: after.checksum },
     sessions: changed(left.sessions.map(summary), right.sessions.map(summary), row => row.id),
-    clips: changed(left.clips.map(clip), right.clips.map(clip), row => row.session + "/" + row.clip),
+    clips: changed(left.clips.map(clip), right.clips.map(clip), segment),
     sources: changed(left.inputs.sources, right.inputs.sources, row => row.id),
     observersChanged: left.inputs.checks !== right.inputs.checks,
   };

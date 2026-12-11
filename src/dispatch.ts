@@ -24,10 +24,10 @@ export function digest(value: unknown) {
   return createHash("sha256").update(canonical(value)).digest("hex");
 }
 
-export async function preview(input: Input, cutoff: number) {
+export async function preview(input: Input, cutoff: number, batch?: ReadonlySet<string>) {
   time(cutoff, "receipt cutoff");
   const [rules, checks, source] = await Promise.all([readJSON(input.directory).then(scope),
-    readJSON(input.observations).then(observations), ingest(input.manifest, input.width)]);
+    readJSON(input.observations).then(observations), ingest(input.manifest, input.width, batch)]);
   const result = assemble(source.events, rules.seats, cutoff);
   return {
     schema: "show-handoff/1",
@@ -86,7 +86,10 @@ export async function archived(path: string) {
 
 export async function verify(input: Input, path: string) {
   const prior = await archived(path);
-  const actual = await preview(input, prior.report.cutoff);
+  // A signed report is bound to the source batch recorded in its inputs. Later
+  // batches may join the same manifest without changing what this report covered.
+  const batch = new Set(prior.report.inputs.sources.map(row => row.id));
+  const actual = await preview(input, prior.report.cutoff, batch);
   if (digest(prior.report.inputs) !== digest(actual.inputs)) throw new Error("report inputs changed");
   if (digest(actual) !== prior.checksum) throw new Error("report results changed");
   return { verified: true, checksum: prior.checksum, cutoff: prior.report.cutoff };
@@ -111,17 +114,20 @@ export async function evidence(path: string, manifest: string, id: string) {
     if (!source || !expected) throw new Error("missing evidence source");
     const wire = await originals(source, expected, records.map(row => row.span));
     frames.push(...records.map((row, index) => ({
+      ...((row.round ?? 1) === 1 ? {} : { round: row.round }),
       sequence: row.sequence, ...row.span, type: row.type, wire: wire[index],
     })));
   }
-  frames.sort((a, b) => a.sequence - b.sequence);
+  frames.sort((a, b) => (a.round ?? 1) - (b.round ?? 1) || a.sequence - b.sequence);
   return { checksum: document.checksum, id, frames };
 }
 
 export async function publicList(path: string) {
   const { checksum, report } = await archived(path);
-  return { checksum, show: report.show, cutoff: report.cutoff,
-    available: report.clips.filter(x => x.status === "public").map(x => ({
-      session: x.session, clip: x.id, window: x.window,
-    })) };
+  const available = report.clips.filter(x => x.status === "public").map(x => ({
+    session: x.session, clip: x.id,
+    ...(x.round && x.round !== 1 ? { round: x.round } : {}),
+    window: x.window,
+  }));
+  return { checksum, show: report.show, cutoff: report.cutoff, available };
 }

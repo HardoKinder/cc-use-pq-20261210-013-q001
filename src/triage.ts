@@ -26,10 +26,11 @@ function clipWork(clips: Report["clips"], rooms: ReadonlyMap<string, string>) {
   const counts = new Map<string, number>();
   for (const row of clips) {
     if (row.status === "public" || row.status === "internal") continue;
-    const key = row.session + "/" + row.id;
+    const key = row.session + "/" + row.id + ((row.round ?? 1) === 1 ? "" : "/" + row.round);
     const occurrence = (counts.get(key) ?? 0) + 1;
     counts.set(key, occurrence);
-    pending.push({ key: "clip:" + key + "/" + occurrence, room: rooms.get(row.session) ?? null,
+    pending.push({ key: "clip:" + key + "/" + occurrence,
+      room: rooms.get(row.session) ?? null,
       session: row.session, priority: row.status === "conflicting_evidence" ? 15 : 40,
       reason: row.status, context: { span: row.span, window: row.window,
         checks: row.evidence.map(x => ({ id: x.id, seat: x.seat, verdict: x.verdict })) } });

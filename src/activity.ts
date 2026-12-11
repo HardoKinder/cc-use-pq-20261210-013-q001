@@ -5,6 +5,9 @@ interface Span { source: string; begin: number; end: number }
 interface Base {
   session: string;
   sequence: number;
+  // Omitted for round one so a single-round report keeps its historical shape;
+  // a later round carries its own number.
+  round?: number;
   minute: number;
   received: number;
   seat: string;
@@ -30,6 +33,12 @@ export function key(value: unknown, name: string) {
   return value;
 }
 
+// Round one keeps the historical "session/clip" label; later rounds are told
+// apart so that one round's approval or delivery cannot satisfy another's.
+export function segmentId(session: string, round: number, clip: string) {
+  return round === 1 ? session + "/" + clip : session + "/" + round + "/" + clip;
+}
+
 export function time(value: unknown, name: string, min = 0) {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > 1_000_000) {
     throw new Error("invalid " + name);
@@ -44,7 +53,7 @@ function description(value: unknown, label: string) {
   return value.normalize("NFC");
 }
 
-const common = ["sequence", "minute", "received", "seat"];
+const common = ["sequence", "round", "minute", "received", "seat"];
 const fields = {
   open: ["team", "room"], step: ["tool", "result", "note"], answer: ["topic", "text"],
   clip: ["clip", "start", "end", "access"], close: ["outcome"],
@@ -53,8 +62,10 @@ const fields = {
 export function activity(frame: Good): Activity {
   const data = object(frame.data, [...common, ...fields[frame.type]], frame.type);
   const minute = time(data.minute, "event time");
+  const round = data.round === undefined ? 1 : time(data.round, "event round", 1);
   const base = {
     session: frame.id, sequence: time(data.sequence, "event sequence", 1),
+    ...(round === 1 ? {} : { round }),
     minute, received: time(data.received, "event receipt", minute), seat: key(data.seat, "seat"),
     span: { source: frame.source, begin: frame.begin, end: frame.end },
   };

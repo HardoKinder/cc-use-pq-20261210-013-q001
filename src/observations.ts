@@ -5,6 +5,8 @@ export interface Observation {
   id: string;
   session: string;
   clip: string;
+  // Round is recorded only for later rounds; round one keeps the original shape.
+  round?: number;
   seat: string;
   seen: number;
   start: number;
@@ -49,15 +51,18 @@ export function scope(raw: unknown): Scope {
 export function observations(raw: unknown): Observation[] {
   const input = object(raw, ["checks"], "observations");
   return list(input.checks, 20000, item => {
-    const row = object(item, ["id", "session", "clip", "seat", "seen", "start", "end", "verdict"], "observation");
+    const row = object(item, ["id", "session", "clip", "round", "seat", "seen", "start", "end", "verdict"],
+      "observation");
     const start = time(row.start, "start");
     const end = time(row.end, "end", start + 1);
     if (row.verdict !== "confirmed" && row.verdict !== "obscured") throw new Error("invalid verdict");
+    const round = row.round === undefined ? 1 : time(row.round, "observation round", 1);
     return { id: key(row.id, "observation"), session: key(row.session, "session"), clip: key(row.clip, "clip"),
+      ...(round === 1 ? {} : { round }),
       seat: key(row.seat, "seat"), seen: time(row.seen, "observation receipt", end),
       start, end, verdict: row.verdict } satisfies Observation;
   }).sort((a, b) => compare(a.id, b.id) || compare(a.seat, b.seat) || a.seen - b.seen
-      || compare(a.session, b.session) || compare(a.clip, b.clip) || a.start - b.start
+      || compare(a.session, b.session) || (a.round ?? 1) - (b.round ?? 1) || compare(a.clip, b.clip) || a.start - b.start
       || a.end - b.end || compare(a.verdict, b.verdict));
 }
 
@@ -66,6 +71,7 @@ type Clip = Extract<Activity, { type: "clip" }>;
 export interface Finding {
   session: string;
   id: string;
+  round?: number;
   status: "public" | "internal" | "incomplete" | "outside_session" | "missing_coverage" |
     "conflicting_evidence" | "duplicate_clip" | "no_demonstration";
   span: Activity["span"];
@@ -83,7 +89,7 @@ export function checkClips(sessions: Session[], checks: Observation[], rules: Sc
     groups.set(identity, known);
   }
   function forClip(rows: Map<string, Observation[]>, row: Observation) {
-    const key = row.session + "/" + row.clip;
+    const key = row.session + "/" + (row.round ?? 1) + "/" + row.clip;
     const list = rows.get(key) ?? [];
     list.push(row);
     rows.set(key, list);
@@ -92,8 +98,8 @@ export function checkClips(sessions: Session[], checks: Observation[], rules: Sc
   const contestedByClip = new Map<string, Observation[]>();
   for (const versions of groups.values()) {
     const [first, ...rest] = versions;
-    const same = (a: Observation, b: Observation) => a.session === b.session && a.clip === b.clip
-      && a.start === b.start && a.end === b.end && a.verdict === b.verdict;
+    const same = (a: Observation, b: Observation) => a.session === b.session && (a.round ?? 1) === (b.round ?? 1)
+      && a.clip === b.clip && a.start === b.start && a.end === b.end && a.verdict === b.verdict;
     if (rest.some(row => !same(row, first))) {
       for (const row of versions) forClip(contestedByClip, row);
     } else forClip(observationsByClip, first);
@@ -102,26 +108,40 @@ export function checkClips(sessions: Session[], checks: Observation[], rules: Sc
   for (const session of sessions) {
     const clips = session.events.filter((row): row is Clip => row.type === "clip");
     const counts = new Map<string, number>();
-    for (const clip of clips) counts.set(clip.clip, (counts.get(clip.clip) ?? 0) + 1);
-    const first = session.events[0];
-    const last = session.events.at(-1)!;
     for (const clip of clips) {
-      const index = session.id + "/" + clip.clip;
+      const roundNo = clip.round ?? 1;
+      const index = roundNo + "/" + clip.clip;
+      counts.set(index, (counts.get(index) ?? 0) + 1);
+    }
+    for (const clip of clips) {
+      const roundNo = clip.round ?? 1;
+      const index = session.id + "/" + roundNo + "/" + clip.clip;
+      // Each round is judged on its own closure: a completed first round still
+      // backs its segment after the second round closes again.
+      const round = session.rounds?.find(item => item.round === roundNo);
+      const members = session.events.filter(item => (item.round ?? 1) === roundNo);
+      const first = members[0];
+      const last = members.at(-1)!;
       const matches = (row: Observation) => rules.seats.get(row.seat)?.role === "observer"
-        && rules.seats.get(row.seat)?.room === session.room && row.start <= clip.start && row.end >= clip.end;
+        && rules.seats.get(row.seat)?.room === session.room && (row.round ?? 1) === roundNo
+        && row.start <= clip.start && row.end >= clip.end;
       const evidence = (observationsByClip.get(index) ?? []).filter(matches);
       const conflicts = (contestedByClip.get(index) ?? []).filter(matches);
-      const coveredActivity = session.events.some(row => row.type === "step" && row.result === "done"
+      const coveredActivity = members.some(row => row.type === "step" && row.result === "done"
         && clip.start <= row.minute && row.minute < clip.end);
+      // A single-round session carries no per-round table; its only closure is
+      // the session outcome itself.
+      const closure = session.rounds ? round?.outcome ?? "open" : session.outcome;
       let status: Finding["status"];
-      if ((counts.get(clip.clip) ?? 0) > 1) status = "duplicate_clip";
-      else if (session.outcome !== "complete") status = "incomplete";
+      if ((counts.get(roundNo + "/" + clip.clip) ?? 0) > 1) status = "duplicate_clip";
+      else if (closure !== "complete") status = "incomplete";
       else if (clip.start < first.minute || clip.end > last.minute) status = "outside_session";
       else if (!coveredActivity) status = "no_demonstration";
       else if (conflicts.length || evidence.some(row => row.verdict === "obscured")) status = "conflicting_evidence";
       else if (!evidence.some(row => row.verdict === "confirmed")) status = "missing_coverage";
       else status = clip.access;
-      findings.push({ session: session.id, id: clip.clip, status, span: clip.span,
+      findings.push({ session: session.id, id: clip.clip,
+        ...(roundNo === 1 ? {} : { round: roundNo }), status, span: clip.span,
         window: { start: clip.start, end: clip.end }, evidence: [...evidence, ...conflicts] });
     }
   }

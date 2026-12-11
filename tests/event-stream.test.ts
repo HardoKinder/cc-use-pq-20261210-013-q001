@@ -33,3 +33,31 @@ test("invalid frames do not carry type or data to the next event", () => {
   const truncated = scan(frame.subarray(0, -2));
   assert.ok(!truncated[0].ok && /terminator/.test(truncated[0].reason));
 });
+
+test("a caption spread over data lines survives every split and joins with CRLF", () => {
+  const spoken = Buffer.from('event: answer\r\nid: SessionD\r\ndata: {"topic":"Limits",\r\n' +
+    'data: "text":"第一行",\r\ndata: "minute":4}\r\n\r\n');
+  const whole = scan(spoken);
+  assert.equal(whole.length, 1);
+  assert.deepEqual(whole[0], { ok: true, source: "stage", begin: 0, end: spoken.length,
+    type: "answer", id: "SessionD", data: { topic: "Limits", text: "第一行", minute: 4 } });
+  for (let i = 0; i <= spoken.length; i++) {
+    assert.deepEqual(scan(spoken.subarray(0, i), spoken.subarray(i)), whole);
+  }
+});
+
+test("an unfinished supplement yields and the running programme after it is still read", () => {
+  // A half-answer record with no blank terminator, immediately followed by the
+  // next item of the programme that was already playing.
+  const supplement = Buffer.from('event: answer\nid: Demo\ndata: {"topic":"Limits",\n');
+  const running = Buffer.from('event: step\nid: Demo\ndata: {"sequence":2,"seat":"Presenter",' +
+    '"tool":"Graph","result":"done","note":"节目继续","minute":15,"received":15}\n\n');
+  const found = scan(Buffer.concat([supplement, running]));
+  assert.equal(found.length, 2);
+  assert.deepEqual(found[0], { ok: false, source: "stage", begin: 0, end: supplement.length,
+    reason: "event missing blank terminator" });
+  assert.deepEqual(found[1], { ok: true, source: "stage", begin: supplement.length,
+    end: supplement.length + running.length, type: "step", id: "Demo",
+    data: { sequence: 2, seat: "Presenter", tool: "Graph", result: "done", note: "节目继续",
+      minute: 15, received: 15 } });
+});

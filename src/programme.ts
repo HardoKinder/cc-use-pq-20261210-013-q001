@@ -1,4 +1,4 @@
-import { key, object, time } from "./activity.js";
+import { key, object, segmentId, time } from "./activity.js";
 import { archived, digest } from "./dispatch.js";
 import { readJSON } from "./ingest.js";
 import { compare } from "./observations.js";
@@ -15,6 +15,7 @@ interface Request {
   id: string;
   session: string;
   clip: string;
+  round?: number;
   audience: number;
   priority: number;
   submitted: number;
@@ -40,11 +41,13 @@ function slot(input: unknown): Slot {
 }
 
 function request(input: unknown): Request {
-  const row = object(input, ["id", "session", "clip", "audience", "priority", "submitted", "preference"],
+  const row = object(input, ["id", "session", "clip", "round", "audience", "priority", "submitted", "preference"],
     "programme request");
   const picks = list(row.preference, "preference", 30, raw => key(raw, "slot preference"));
   if (!picks.length || new Set(picks).size !== picks.length) throw new Error("invalid slot preference");
+  const round = row.round === undefined ? 1 : time(row.round, "request round", 1);
   return { id: key(row.id, "request"), session: key(row.session, "session"), clip: key(row.clip, "clip"),
+    ...(round === 1 ? {} : { round }),
     audience: time(row.audience, "requested attendance", 1), priority: time(row.priority, "priority", 1),
     submitted: time(row.submitted, "request receipt"), preference: picks };
 }
@@ -72,11 +75,12 @@ interface Trial {
 interface Decision {
   id: string;
   clip: string;
+  round?: number;
   state: "not_received" | "not_publishable" | "no_fit" | "scheduled";
   picked?: Slot;
   attempts: Trial[];
 }
-type Assigned = { request: string; clip: string; slot: Slot };
+type Assigned = { request: string; clip: string; round?: number; slot: Slot };
 
 function rank(a: Request, b: Request) {
   return b.priority - a.priority || a.submitted - b.submitted || compare(a.id, b.id);
@@ -103,14 +107,17 @@ export async function schedule(report: string, plan: string, cutoff: number) {
   }
   time(cutoff, "programme cutoff", archive.report.cutoff);
   const publicClips = archive.report.clips.filter(row => row.status === "public");
-  const clips = unique(publicClips, "approved clip", c => c.session + "/" + c.id);
+  const clips = unique(publicClips, "approved clip", c => segmentId(c.session, c.round ?? 1, c.id));
   const slots = unique(draft.slots, "slot", x => x.id);
   const used = new Set<string>();
   const chosen = new Map<string, Assigned[]>();
   const decisions: Decision[] = [];
   for (const entry of draft.requests.slice().sort(rank)) {
-    const clip = entry.session + "/" + entry.clip;
-    const base = { id: entry.id, clip, attempts: [] as Trial[] };
+    // Approval belongs to the round that produced it: a request for the same
+    // clip in another round needs that round's own approved segment.
+    const round = entry.round ?? 1;
+    const clip = segmentId(entry.session, round, entry.clip);
+    const base = { id: entry.id, clip, ...(round === 1 ? {} : { round }), attempts: [] as Trial[] };
     if (entry.submitted > cutoff) {
       decisions.push({ ...base, state: "not_received" });
       continue;
@@ -127,7 +134,7 @@ export async function schedule(report: string, plan: string, cutoff: number) {
       if (!candidate.selected) continue;
       picked = candidate.selected;
       const room = chosen.get(picked.room) ?? [];
-      room.push({ request: entry.id, clip, slot: picked });
+      room.push({ request: entry.id, clip, ...(round === 1 ? {} : { round }), slot: picked });
       chosen.set(picked.room, room);
       used.add(clip);
       break;

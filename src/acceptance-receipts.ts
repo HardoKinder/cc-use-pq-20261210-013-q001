@@ -1,4 +1,4 @@
-import { key, object, time } from "./activity.js";
+import { key, object, segmentId, time } from "./activity.js";
 import { archived, digest, writeOnce } from "./dispatch.js";
 import { readJSON } from "./ingest.js";
 import { compare } from "./observations.js";
@@ -6,6 +6,7 @@ import { compare } from "./observations.js";
 interface Copy {
   session: string;
   clip: string;
+  round?: number;
   begin: number;
   end: number;
   received: number;
@@ -19,11 +20,14 @@ interface ReceiptList {
 }
 
 function receipt(raw: unknown): Copy {
-  const row = object(raw, ["session", "clip", "begin", "end", "received", "disposition"], "distribution receipt");
+  const row = object(raw, ["session", "clip", "round", "begin", "end", "received", "disposition"],
+    "distribution receipt");
   const begin = time(row.begin, "begin");
   const end = time(row.end, "end", begin + 1);
   if (row.disposition !== "ready" && row.disposition !== "declined") throw new Error("invalid receipt disposition");
-  return { session: key(row.session, "session"), clip: key(row.clip, "clip"), begin, end,
+  const round = row.round === undefined ? 1 : time(row.round, "receipt round", 1);
+  return { session: key(row.session, "session"), clip: key(row.clip, "clip"),
+    ...(round === 1 ? {} : { round }), begin, end,
     received: time(row.received, "distribution time", end), disposition: row.disposition };
 }
 
@@ -34,8 +38,8 @@ export function handoff(raw: unknown): ReceiptList {
   }
   if (!Array.isArray(record.copies) || record.copies.length > 20_000) throw new Error("invalid receipt count");
   const copies = record.copies.map(receipt).sort((a, b) => compare(a.session, b.session) ||
-    compare(a.clip, b.clip) || a.received - b.received || a.begin - b.begin || a.end - b.end ||
-    compare(a.disposition, b.disposition));
+    (a.round ?? 1) - (b.round ?? 1) || compare(a.clip, b.clip) || a.received - b.received || a.begin - b.begin ||
+    a.end - b.end || compare(a.disposition, b.disposition));
   return { show: key(record.show, "show"), report: record.report,
     distributor: key(record.distributor, "distributor"), copies };
 }
@@ -49,7 +53,7 @@ function group(rows: Copy[], notBefore: number, notAfter: number) {
       early.push(row);
       continue;
     }
-    const id = row.session + "/" + row.clip;
+    const id = segmentId(row.session, row.round ?? 1, row.clip);
     const registered = result.get(id) ?? [];
     registered.push(row);
     result.set(id, registered);
@@ -65,7 +69,7 @@ export async function reconcile(report: string, list: string, asOf: number) {
   time(asOf, "reconciliation cutoff", issued.report.cutoff);
   const allowed = issued.report.clips.filter(row => row.status === "public");
   const copies = group(checks.copies, issued.report.cutoff, asOf);
-  const inventory = new Map(allowed.map(row => [row.session + "/" + row.id, row]));
+  const inventory = new Map(allowed.map(row => [segmentId(row.session, row.round ?? 1, row.id), row]));
   const ready = [];
   const pending = [];
   const unauthorized = [];
